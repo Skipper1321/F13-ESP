@@ -39,7 +39,7 @@ local ARCH_CFG = "F13_ESP_config.txt"
 local DE_FABRICA = {
 	players=true, nativo=true, radar=true, avisoJason=25,
 	item=true, repuesto=true, arma=true, util=true, otro=true, knife=true, trap=true, obj=true,
-	zafar=true, stunJason=true, sinCaidas=true, stam=false, gasto=0,
+	mini=true, zafar=true, stunJason=true, sinCaidas=true, stam=false, gasto=0,
 	panel=true, teclas=true, tamItem=10, tamGrande=13,
 }
 local LIMITES = {
@@ -960,7 +960,7 @@ end
 local FILAS = {
 	{ "Players [RShift]", "players", 161 }, { "Items [RCtrl]", "item", 163 }, { "Knives [K]", "knife", 75 },
 	{ "Objectives [O]", "obj", 79 }, { "Traps [T]", "trap", 84 }, { "Jason radar [J]", "radar", 74 },
-	{ "Stamina [G]", "stam", 71 },
+	{ "Minigame [I]", "mini", 73 }, { "Stamina [G]", "stam", 71 },
 	{ "Break free [U]", "zafar", 85 },
 }
 local panel = {}
@@ -1024,7 +1024,8 @@ local function menu(tab)
 	tilde(s, "trap", "Traps [T]")
 	tilde(s, "obj", "Objectives [O]")
 
-	s = tab:Section("Break free", "Right")
+	s = tab:Section("Repairs and escape", "Right")
+	tilde(s, "mini", "Auto complete the repair minigame [I]")
 	tilde(s, "zafar", "Auto break free when grabbed [U]")
 	tilde(s, "stunJason", "As Jason: auto recover when stunned")
 
@@ -1179,12 +1180,136 @@ function arr.zafarse()
 end
 arr.zafarse()
 
+arr.mini = "not used"
+function arr.jugar()
+	local GIRO, GIRO_ARO, VISIBLE = 0xd0, 0x130, 0x344
+	local REACCION = 0.08
+	local APRETADO = 0.045
+	local ERRORES  = 2
+	local m, abajo, suelta, prox = nil, nil, 0, 0
+
+	local function primero(o, clase)
+		for _, h in ipairs(o:GetChildren()) do if h.ClassName == clase then return h end end
+	end
+	local function giro(dir, donde)
+		local v = memory_read("float", dir + donde)
+		return type(v) == "number" and v == v and v or -1000
+	end
+	local function seVe(dir)
+		return floor(memory_read("int", dir + VISIBLE) / 256) % 256
+	end
+	function arr.soltarClic()
+		local que = abajo
+		abajo = nil
+		if que == 1 then mouse2release() elseif que == 2 then mouse1release() end
+	end
+	local function mirar(g)
+		local w = g:FindFirstChild("SCInteractMinigame_Widget")
+		local b1 = w and w:FindFirstChild("ActionMapWidget_MG_InteractSkill1")
+		local b2 = w and w:FindFirstChild("ActionMapWidget_MG_InteractSkill2")
+		local aguja = w and w:FindFirstChild("ProgressTick")
+		if not (b1 and b2 and aguja) then return nil end
+		local r, vacios = { b1=b1.Address, b2=b2.Address, aguja=aguja.Address, marcas={} }, 0
+		local lado
+		for _, a in ipairs(w:GetChildren()) do
+			if a.Name == "Frame" then
+				local im = primero(a, "ImageLabel")
+				local deg = im and primero(im, "UIGradient")
+				if not deg then return nil end
+				local x = a.AbsoluteSize.X
+				if not r.barra then r.barra, lado = deg.Address, x
+				elseif abs(x - lado) < lado * 0.01 then
+					local ancho = giro(deg.Address, GIRO_ARO) - 180
+					if ancho > 1 and ancho < 360 then r.marcas[#r.marcas+1] = { de=giro(a.Address, GIRO), ancho=ancho }
+					else vacios = vacios + 1 end
+				end
+			end
+		end
+		if #r.marcas == 0 or vacios > 1 then return nil end
+		return r
+	end
+	local function creible(r)
+		local antes = 0
+		for _, x in ipairs(r.marcas) do
+			if x.de < antes or x.de + x.ancho > 365 then return false end
+			antes = x.de + x.ancho * 0.5
+		end
+		local va = giro(r.barra, GIRO_ARO) - 180
+		return va > -1 and va < 361 and abs(va - giro(r.aguja, GIRO)) < 12 and seVe(r.b1) <= 1 and seVe(r.b2) <= 1
+	end
+	local function dejar(motivo)
+		m.listo, m.dejado = nil, true
+		arr.mini = motivo
+	end
+	local function terminar(t)
+		if m.toques > 0 and not m.dejado then arr.mini = string.format("%d of %d in %.1f s", m.toques - m.errores, m.total or 0, t - m.t) end
+	end
+
+	function arr.pasoMini(t)
+		if abajo and t >= suelta then arr.soltarClic() end
+		if t < prox then return end
+		local pg = lp:FindFirstChild("PlayerGui")
+		local g = pg and pg:FindFirstChild("InteractMinigame")
+		if not g then
+			if m then terminar(t); m = nil end
+			prox = t + 0.05
+			return
+		end
+		local dir = g.Address
+		if not m or m.dir ~= dir then
+			if m then terminar(t) end
+			m = { dir=dir, t=t, prox=t + 0.05, toques=0, errores=0 }
+		end
+		if m.dejado or not cfg.mini then return end
+		if not m.listo then
+			if t < m.prox then return end
+			m.prox = t + 0.05
+			local ok, r = pcall(mirar, g)
+			if ok and r and m.antes == #r.marcas then
+				local ok2, si = pcall(creible, r)
+				if ok2 and si then m.listo, m.total, m.va = r, #r.marcas, -1 end
+			end
+			m.antes = ok and r and #r.marcas or nil
+			if not m.listo and t - m.t > 1.5 then dejar(ok and "could not read it" or "needs Unsafe LuaU") end
+			return
+		end
+		local r = m.listo
+		local va = giro(r.barra, GIRO_ARO) - 180
+		if va < -1 or va > 361 then return end
+		if va < m.va - 3 then
+			m.errores = m.errores + 1
+			if m.errores >= ERRORES then dejar("missed twice"); return end
+			m.listo, m.antes, m.prox = nil, nil, t
+			return
+		end
+		m.va = va
+		for _, x in ipairs(r.marcas) do
+			if not x.usada and va >= x.de and va < x.de + x.ancho - 1 then
+				local cual = seVe(r.b1) == 1 and 1 or 0
+				if seVe(r.b2) == 1 then cual = cual == 0 and 2 or 0 end
+				if cual ~= x.cual or cual == 0 then x.cual, x.vistos = cual, 0 end
+				x.vistos = x.vistos + 1
+				x.desde = x.desde or t
+				if cual > 0 and x.vistos >= 2 and not abajo and (t - x.desde >= REACCION or va >= x.de + x.ancho * 0.4) and isrbxactive() then
+					x.usada = true
+					m.toques = m.toques + 1
+					abajo, suelta = cual, t + APRETADO
+					if cual == 1 then mouse2press() else mouse1press() end
+				end
+				return
+			end
+		end
+	end
+end
+arr.jugar()
+
 local pTeclas = 0
 local conn = RunService.RenderStepped:Connect(function()
 	if not running then return end
 	local t = clock()
 	if t >= pTeclas then pTeclas = t + TECLAS_DT; pedir("teclas", leerTeclas) end
 	pedir("zafar", arr.pasoZafar, t)
+	pedir("minijuego", arr.pasoMini, t)
 	if pedir("camara", leerCamara) then pedir("dibujo", dibujar) else ocultarTodo() end
 	local d = (clock() - t) * 1000
 	fN = fN + 1; dSum = dSum + d
@@ -1202,9 +1327,9 @@ _G.F13_ESP = {
 		for _, c in ipairs(listaCajones) do if c.item then conItem = conItem + 1 end end
 		for _ in pairs(piezas) do arreglos = arreglos + 1 end
 		local s = string.format(
-			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
+			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d minigame=%s | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
 			#listaGente, tostring(cfg.nativo and cfg.players), renombradas, #listaItems, agarrados, sinTexto, #listaCajones, conItem, #listaObj, enPantalla,
-			arreglos, arr.relanzos,
+			arreglos, arr.relanzos, arr.mini,
 			mem.estado, cuenta.v, menuListo and "opened" or "not opened",
 			fN / max(clock() - fT0, 0.001), dSum / max(fN, 1), dMax, fondoMax * 1000,
 			jason and jason.name or "no", tostring(yo.jason == true), tostring(lastErr))
@@ -1218,6 +1343,7 @@ _G.F13_ESP = {
 		running = false
 		conn:Disconnect()
 		if arr.soltar then pcall(arr.soltar) end
+		if arr.soltarClic then pcall(arr.soltarClic) end
 		pcall(writefile, "F13_ESP_auto.txt", "0")
 		if MENU then pcall(MENU.RemoveTab, PESTANA) end
 		pcall(ponerStamina, false)
@@ -1265,4 +1391,4 @@ if _G.F13_COLA ~= "v6" then
 end
 pedir("recarga", writefile, "F13_ESP_auto.txt", "1")
 
-print("[F13 ESP v6] running. Settings: Matcha menu (Insert), F13 tab. Keys: RShift/RCtrl/K/O/T/J/U/G")
+print("[F13 ESP v6] running. Settings: Matcha menu (Insert), F13 tab. Keys: RShift/RCtrl/K/O/T/J/I/U/G")
