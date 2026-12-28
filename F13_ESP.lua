@@ -1,16 +1,16 @@
 --[[
-  F13 ESP + Quick Actions, v6 (Matcha)
+  F13 ESP + Auto Minigame, v6 (Matcha)
 
   Shows items, drawers, objectives, traps and Jason's distance. Players are
-  handled by Matcha's native ESP. It also speeds up repairs and drawers, and
-  breaks you free when you are grabbed or stunned.
+  handled by Matcha's native ESP. It also plays the repair minigame for you
+  while you hold E, and breaks you free when you are grabbed or stunned.
 
   START     join a match and run:
             loadstring(game:HttpGet("https://raw.githubusercontent.com/Skipper1321/F13-ESP/refs/heads/main/F13_ESP.lua"))()
             It loads itself again in every match
   SETTINGS  Matcha menu (Insert), F13 tab
   KEYS      RShift players, RCtrl items, K knives, O objectives, T traps,
-            J radar, I quick actions, U break free, G stamina drain
+            J radar, I repair minigame, U break free
   STOP      _G.F13_ESP.stop()
 
   No data collection. The only thing it downloads is itself, from the link
@@ -39,11 +39,11 @@ local ARCH_CFG = "F13_ESP_config.txt"
 local DE_FABRICA = {
 	players=true, nativo=true, radar=true, avisoJason=25,
 	item=true, repuesto=true, arma=true, util=true, otro=true, knife=true, trap=true, obj=true,
-	mini=true, zafar=true, stunJason=true, sinCaidas=true, stam=false, gasto=0,
+	mini=true, zafar=true, stunJason=true, sinCaidas=true,
 	panel=true, teclas=true, tamItem=10, tamGrande=13,
 }
 local LIMITES = {
-	avisoJason={10,100}, gasto={0,100}, tamItem={8,20}, tamGrande={8,24},
+	avisoJason={10,100}, tamItem={8,20}, tamGrande={8,24},
 }
 
 local C = {
@@ -595,17 +595,9 @@ local NUM, BOOL   = 3, 1
 local LECTURA     = { [NUM]="double", [BOOL]="int" }
 local GASTO       = 3.5
 local MARGEN      = 1.06
-local MIEDO_FIJO  = 4
-local FRENO       = 8
-local REPUESTO    = 15
-local VACIADO     = 20
-local GOLPE       = 1e6
 local ESCANEO_MIN = 30
-local CLAVES = {
-	depleteRate=true, forceStumble=true, refillRate=true, fearRefill=true, statMod=true,
-	sprinting=true, running=true, walking=true, crouching=true, idle=true, minThreshold=true,
-}
-local mem = { v=10, tablas={}, barras={}, listos={}, intentos=0, ultimo=-math.huge, estado="waiting for character" }
+local CLAVES      = { depleteRate=true, forceStumble=true }
+local mem = { v=11, tablas={}, listos={}, intentos=0, ultimo=-math.huge, estado="waiting for character" }
 do
 	local m = _G.F13_MEM
 	if m and m.job == game.JobId and m.mem.v == mem.v then mem = m.mem end
@@ -672,23 +664,9 @@ local function tablaDe(addr)
 	return t
 end
 
-local function vecina(addr, nombre, lejos)
-	for d = 1, lejos do
-		for lado = -1, 1, 2 do
-			local a = addr + lado * d * 32
-			local ok, n = pcall(nombreClave, a)
-			if ok and n == nombre and leerNum("int", a + 12) == NUM then return casilla(a, NUM) end
-		end
-	end
-	return nil
-end
-
-local cuenta = { v=50, t=0, barras={}, cansado=false, freno=0, meta=REPUESTO, sorda=0 }
-
 local function ponerStamina(prendida)
-	local f   = prendida and cfg.stam and not cuenta.cansado and cfg.gasto / 100 or 1
 	local sin = prendida and cfg.sinCaidas
-	if sin and f >= 1 then f = MARGEN end
+	local f   = sin and MARGEN or 1
 	local bien = 0
 	for _, t in ipairs(mem.tablas) do
 		local a = ponerValor(t.depleteRate, t.depleteRate.orig * f)
@@ -702,21 +680,13 @@ local function miPersonaje()
 	return yo.inst:GetAttribute("CharacterId")
 end
 local function anotarValor(m, tablas)
-	if m.key == "depleteRate" and m.type == "number" then
-		local t = tablaDe(m.addr)
-		local d = t.depleteRate
-		if not d then return end
-		esDeFabrica(d, GASTO, abs(d.orig - GASTO) < 0.5 and d.orig ~= GASTO * MARGEN)
-		esDeFabrica(t.forceStumble, 1, t.forceStumble and t.forceStumble.orig == 1)
-		esDeFabrica(t.minThreshold, 15, t.minThreshold and t.minThreshold.orig == 15)
-		tablas[#tablas+1] = t
-		return
-	end
-	if m.key == "staminaMax" then
-		local b = m.type == "number" and vecina(m.addr, "stamina", 24) or nil
-		if b and b.orig >= 0 and b.orig <= 100 then mem.barras[#mem.barras+1] = b end
-		return
-	end
+	if m.key ~= "depleteRate" or m.type ~= "number" then return end
+	local t = tablaDe(m.addr)
+	local d = t.depleteRate
+	if not d then return end
+	esDeFabrica(d, GASTO, abs(d.orig - GASTO) < 0.5 and d.orig ~= GASTO * MARGEN)
+	esDeFabrica(t.forceStumble, 1, t.forceStumble and t.forceStumble.orig == 1)
+	tablas[#tablas+1] = t
 end
 local function buscarValores(id)
 	mem.ultimo   = clock()
@@ -724,110 +694,14 @@ local function buscarValores(id)
 	mem.estado   = "searching"
 	pcall(notify, "Loading stamina: freezes for about 8 seconds", "F13", 4)
 	task.wait(0.3)
-	local res = pedir("memoria", getgc, { "depleteRate", "staminaMax" })
+	local res = pedir("memoria", getgc, { "depleteRate" })
 	if not running then return end
 	local tablas = {}
-	mem.barras, mem.miaDe, cuenta.barras = {}, nil, {}
 	for _, m in ipairs(res or {}) do pedir("memoria", anotarValor, m, tablas) end
 	mem.tablas = tablas
 	if #tablas > 0 or mem.intentos >= 2 then mem.listos[id] = true end
 	mem.estado = #tablas > 0 and "found" or "values not detected"
 	_G.F13_MEM = { job=game.JobId, mem=mem }
-end
-
-local function miTabla()
-	if mem.mia and mem.miaDe == yo.char then return mem.mia end
-	local peor
-	for _, t in ipairs(mem.tablas) do
-		if t.statMod and t.refillRate and t.fearRefill then
-			local ok, v = pcall(leerCasilla, t.fearRefill)
-			v = ok and v or nil
-			local es
-			if mem.mia then es = v and t.miedo and v ~= t.miedo else es = v and v ~= MIEDO_FIJO end
-			t.miedo = v or t.miedo
-			if es then
-				mem.mia, mem.miaDe = t, yo.char
-				return t
-			end
-			if not peor or t.statMod.orig > peor.statMod.orig then peor = t end
-		end
-	end
-	return peor
-end
-local function cambioPorSegundo(T, n, ch, corre, mueve, agachado, paso)
-	local gasta = T.depleteRate.orig
-	if corre then return -gasta * n("sprinting") end
-	if not mueve then return n("refillRate") * n("fearRefill") * n(agachado and "crouching" or "idle") end
-	if agachado then return gasta * n("crouching") end
-	if paso == "run" or paso == "slowRun" then return -gasta * n("running") end
-	return -gasta * n("walking") * (ch:GetAttribute("CombatStance") == true and 1 or n("fearRefill"))
-end
-local function frenar()
-	for _, t in ipairs(mem.tablas) do ponerValor(t.depleteRate, GOLPE) end
-	task.wait(0.1)
-	ponerStamina(running)
-end
-local function dejarCorrer()
-	for _, t in ipairs(mem.tablas) do if t.minThreshold then ponerValor(t.minThreshold, 0.01) end end
-	task.wait(0.15)
-	for _, t in ipairs(mem.tablas) do if t.minThreshold then ponerValor(t.minThreshold, t.minThreshold.orig) end end
-end
-local function golpeEnBarra(t)
-	local baja, vacia, visto = 0, false, false
-	for i, b in ipairs(mem.barras) do
-		local ok, v = pcall(leerCasilla, b)
-		v = ok and v or nil
-		if v and (v ~= v or v < 0 or v > 100) then v = nil end
-		local antes = cuenta.barras[i]
-		if v and antes and t >= cuenta.sorda and antes - v > baja then baja, vacia = antes - v, v <= 0 end
-		cuenta.barras[i] = v
-		visto = visto or v ~= nil
-	end
-	return baja, vacia, visto
-end
-local function barraMinima()
-	local m
-	for _, v in pairs(cuenta.barras) do if not m or v < m then m = v end end
-	return m
-end
-local function seguirCuenta()
-	local T = miTabla()
-	if not T then return end
-	local t, ch = clock(), yo.inst
-	local function n(k) return T[k] and leerCasilla(T[k]) or 0 end
-	local mueve, paso, agachado = ch:GetAttribute("MoveInput") == true, ch:GetAttribute("Gait"), ch:GetAttribute("Crouched") == true
-	local corre = mueve and not agachado and paso == "sprint"
-	local dt    = t - cuenta.t
-	if cuenta.t == 0 then
-		cuenta.barras = {}
-		golpeEnBarra(t)
-		cuenta.v, cuenta.cansado = barraMinima() or min(cuenta.v, 50), false
-	else
-		local baja, vacia = golpeEnBarra(t)
-		cuenta.v = cuenta.v + cambioPorSegundo(T, n, ch, corre or dt > 2, mueve, agachado, paso) * n("statMod") * dt
-		if vacia and baja > 1.5 then
-			cuenta.v, cuenta.cansado, cuenta.meta = 0, true, VACIADO
-			ponerStamina(true)
-		elseif vacia and not cuenta.cansado then
-			cuenta.cansado, cuenta.meta = true, REPUESTO
-			ponerStamina(true)
-		elseif baja > 3 then
-			cuenta.v = cuenta.v - baja
-		end
-	end
-	cuenta.v = max(0, min(100, cuenta.v))
-	cuenta.t = t
-	if cuenta.cansado and cuenta.v >= cuenta.meta then
-		cuenta.cansado = false
-		ponerStamina(true)
-		dejarCorrer()
-	end
-	if corre and cuenta.v < FRENO and t >= cuenta.freno then
-		if not cuenta.cansado then cuenta.meta = REPUESTO end
-		cuenta.cansado, cuenta.freno = true, t + 0.6
-		frenar()
-		cuenta.barras, cuenta.sorda = {}, clock() + 0.3
-	end
 end
 
 local cam = workspace.CurrentCamera
@@ -960,8 +834,7 @@ end
 local FILAS = {
 	{ "Players [RShift]", "players", 161 }, { "Items [RCtrl]", "item", 163 }, { "Knives [K]", "knife", 75 },
 	{ "Objectives [O]", "obj", 79 }, { "Traps [T]", "trap", 84 }, { "Jason radar [J]", "radar", 74 },
-	{ "Minigame [I]", "mini", 73 }, { "Stamina [G]", "stam", 71 },
-	{ "Break free [U]", "zafar", 85 },
+	{ "Minigame [I]", "mini", 73 }, { "Break free [U]", "zafar", 85 },
 }
 local panel = {}
 for i, f in ipairs(FILAS) do
@@ -974,12 +847,9 @@ for i, f in ipairs(FILAS) do
 end
 local function pintarPanel()
 	for _, b in ipairs(panel) do
-		local on, dice = cfg[b.clave], nil
-		if b.clave ~= "stam" then dice = on and "ON" or "OFF"
-		elseif not on then dice = "normal"
-		else dice = string.format("%d%% (real %d)", cfg.gasto, floor(cuenta.v + 0.5)) end
+		local on = cfg[b.clave]
 		b.bg.Color = on and C.on or C.off
-		b.tx.Text = b.nombre..": "..dice
+		b.tx.Text = b.nombre..": "..(on and "ON" or "OFF")
 		b.bg.Visible = cfg.panel; b.tx.Visible = cfg.panel
 	end
 end
@@ -1031,10 +901,6 @@ local function menu(tab)
 
 	s = tab:Section("Stamina", "Right")
 	tilde(s, "sinCaidas", "Don't fall when out of stamina")
-	tilde(s, "stam", "Change stamina drain [G]")
-	barra(s, "gasto", "Drain (100 = normal)")
-	s:Text("The server keeps its own count: it still")
-	s:Text("cuts you off after 20-25 s of running.")
 
 	s = tab:Section("Display", "Right")
 	tilde(s, "panel", "Panel on the left")
@@ -1065,16 +931,13 @@ pedir("pantalla", leerPantalla)
 
 task.spawn(function()
 	local r = nuevoRitmo()
-	local pPant, pGente, pItems, pObj, pPanel, pGuardar = 0, 0, 0, 0, 0, 0
+	local pPant, pGente, pItems, pObj, pGuardar = 0, 0, 0, 0, 0
 	while running do
 		r.arrancar()
 		local t = clock()
 		if pedido.tam then pedido.tam = false; pedir("ajustes", aplicarTam) end
 		if pedido.nativo then pedido.nativo = false; aplicarNativo() end
-		if pedido.panel or (cfg.stam and cfg.panel and t >= pPanel) then
-			pedido.panel = false; pPanel = t + 0.5
-			pedir("ajustes", pintarPanel)
-		end
+		if pedido.panel then pedido.panel = false; pedir("ajustes", pintarPanel) end
 		if pedido.guardar and t >= pGuardar then
 			pedido.guardar = false; pGuardar = t + 1
 			pedir("ajustes", guardarCfg)
@@ -1104,7 +967,7 @@ task.spawn(function()
 end)
 
 local function repasarMemoria(mio)
-	if yo.inst and not yo.jason then
+	if cfg.sinCaidas and yo.inst and not yo.jason then
 		local id = pedir("stamina", miPersonaje)
 		if id and not mem.listos[id] and clock() - mem.ultimo >= ESCANEO_MIN then
 			task.wait(2)
@@ -1114,7 +977,7 @@ local function repasarMemoria(mio)
 	if not running or mio ~= arr.hilo then return end
 	if #mem.tablas > 0 then
 		local n = pedir("stamina", ponerStamina, true) or 0
-		mem.estado = string.format("%s%s %d/%d", cfg.stam and "drain "..cfg.gasto.."%" or "normal", cfg.sinCaidas and " no falls" or "", n, #mem.tablas)
+		mem.estado = string.format("%s %d/%d", cfg.sinCaidas and "no falls" or "normal", n, #mem.tablas)
 	end
 end
 function arr.seguir()
@@ -1128,8 +991,6 @@ function arr.seguir()
 			pRepaso = clock() + 1
 		end
 		if mio ~= arr.hilo then return end
-		if running and cfg.stam and cfg.gasto < 100 and yo.inst and not yo.jason then pedir("stamina", seguirCuenta)
-		else cuenta.t = 0 end
 		task.wait(0.1)
 	end
 end
@@ -1327,10 +1188,10 @@ _G.F13_ESP = {
 		for _, c in ipairs(listaCajones) do if c.item then conItem = conItem + 1 end end
 		for _ in pairs(piezas) do arreglos = arreglos + 1 end
 		local s = string.format(
-			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d minigame=%s | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
+			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d minigame=%s | stamina=%s | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
 			#listaGente, tostring(cfg.nativo and cfg.players), renombradas, #listaItems, agarrados, sinTexto, #listaCajones, conItem, #listaObj, enPantalla,
 			arreglos, arr.relanzos, arr.mini,
-			mem.estado, cuenta.v, menuListo and "opened" or "not opened",
+			mem.estado, menuListo and "opened" or "not opened",
 			fN / max(clock() - fT0, 0.001), dSum / max(fN, 1), dMax, fondoMax * 1000,
 			jason and jason.name or "no", tostring(yo.jason == true), tostring(lastErr))
 		fN, fT0, dSum, dMax, fondoMax = 0, clock(), 0, 0, 0
