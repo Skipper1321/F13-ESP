@@ -39,7 +39,6 @@ local ARCH_CFG = "F13_ESP_config.txt"
 local DE_FABRICA = {
 	players=true, nativo=true, radar=true, avisoJason=25,
 	item=true, repuesto=true, arma=true, util=true, otro=true, knife=true, trap=true, obj=true,
-	instant=true,
 	zafar=true, stunJason=true, sinCaidas=true, stam=false, gasto=0,
 	panel=true, teclas=true, tamItem=10, tamGrande=13,
 }
@@ -492,8 +491,6 @@ end
 
 arr = {
 	mirarMano = arr.mirarMano,
-	sinMarcas=false,
-	bien=0,
 	hilo=0, latido=clock(), relanzos=0,
 }
 local cajones, listaCajones = {}, {}
@@ -608,10 +605,7 @@ local CLAVES = {
 	depleteRate=true, forceStumble=true, refillRate=true, fearRefill=true, statMod=true,
 	sprinting=true, running=true, walking=true, crouching=true, idle=true, minThreshold=true,
 }
-local MARCAS = {
-	minPipCount={ 5, -100 }, maxPipCount={ 10, -100 }, randomizePips={ 0, 1 },
-}
-local mem = { v=9, tablas={}, marcas={}, barras={}, listos={}, intentos=0, ultimo=-math.huge, estado="waiting for character" }
+local mem = { v=10, tablas={}, barras={}, listos={}, intentos=0, ultimo=-math.huge, estado="waiting for character" }
 do
 	local m = _G.F13_MEM
 	if m and m.job == game.JobId and m.mem.v == mem.v then mem = m.mem end
@@ -703,25 +697,11 @@ local function ponerStamina(prendida)
 	end
 	return bien
 end
-local function ponerMarcas(sacadas)
-	local bien = 0
-	for _, m in ipairs(mem.marcas) do
-		if ponerValor(m.s, sacadas and m.nuevo or m.s.orig) then bien = bien + 1 end
-	end
-	return bien
-end
-
-function arr.repasar()
-	arr.bien = pedir("marcas", ponerMarcas, cfg.instant) or 0
-	local tipos = {}
-	for _, m in ipairs(mem.marcas) do tipos[m.clave] = true end
-	arr.sinMarcas = cfg.instant and arr.bien == #mem.marcas and tipos.minPipCount and tipos.maxPipCount and tipos.randomizePips or false
-end
 
 local function miPersonaje()
 	return yo.inst:GetAttribute("CharacterId")
 end
-local function anotarValor(m, tablas, marcas)
+local function anotarValor(m, tablas)
 	if m.key == "depleteRate" and m.type == "number" then
 		local t = tablaDe(m.addr)
 		local d = t.depleteRate
@@ -737,24 +717,19 @@ local function anotarValor(m, tablas, marcas)
 		if b and b.orig >= 0 and b.orig <= 100 then mem.barras[#mem.barras+1] = b end
 		return
 	end
-	local def = MARCAS[m.key]
-	local s = def and (m.type == "number" or m.type == "boolean") and casilla(m.addr, m.type == "number" and NUM or BOOL) or nil
-	if not s then return end
-	if s.tt == NUM then esDeFabrica(s, def[1], s.orig >= 0 and s.orig <= 50) end
-	marcas[#marcas+1] = { s=s, nuevo=def[2], clave=m.key }
 end
 local function buscarValores(id)
 	mem.ultimo   = clock()
 	mem.intentos = mem.intentos + 1
 	mem.estado   = "searching"
-	pcall(notify, "Loading stamina and repairs: freezes for about 8 seconds", "F13", 4)
+	pcall(notify, "Loading stamina: freezes for about 8 seconds", "F13", 4)
 	task.wait(0.3)
-	local res = pedir("memoria", getgc, { "depleteRate", "staminaMax", "minPipCount", "maxPipCount", "randomizePips" })
+	local res = pedir("memoria", getgc, { "depleteRate", "staminaMax" })
 	if not running then return end
-	local tablas, marcas = {}, {}
+	local tablas = {}
 	mem.barras, mem.miaDe, cuenta.barras = {}, nil, {}
-	for _, m in ipairs(res or {}) do pedir("memoria", anotarValor, m, tablas, marcas) end
-	mem.tablas, mem.marcas = tablas, marcas
+	for _, m in ipairs(res or {}) do pedir("memoria", anotarValor, m, tablas) end
+	mem.tablas = tablas
 	if #tablas > 0 or mem.intentos >= 2 then mem.listos[id] = true end
 	mem.estado = #tablas > 0 and "found" or "values not detected"
 	_G.F13_MEM = { job=game.JobId, mem=mem }
@@ -985,7 +960,7 @@ end
 local FILAS = {
 	{ "Players [RShift]", "players", 161 }, { "Items [RCtrl]", "item", 163 }, { "Knives [K]", "knife", 75 },
 	{ "Objectives [O]", "obj", 79 }, { "Traps [T]", "trap", 84 }, { "Jason radar [J]", "radar", 74 },
-	{ "No minigame [I]", "instant", 73 }, { "Stamina [G]", "stam", 71 },
+	{ "Stamina [G]", "stam", 71 },
 	{ "Break free [U]", "zafar", 85 },
 }
 local panel = {}
@@ -1049,9 +1024,7 @@ local function menu(tab)
 	tilde(s, "trap", "Traps [T]")
 	tilde(s, "obj", "Objectives [O]")
 
-	s = tab:Section("Repairs and escape", "Right")
-	tilde(s, "instant", "No repair minigame [I]")
-	s:Text("Takes the normal time, but you cannot miss")
+	s = tab:Section("Break free", "Right")
 	tilde(s, "zafar", "Auto break free when grabbed [U]")
 	tilde(s, "stunJason", "As Jason: auto recover when stunned")
 
@@ -1142,7 +1115,6 @@ local function repasarMemoria(mio)
 		local n = pedir("stamina", ponerStamina, true) or 0
 		mem.estado = string.format("%s%s %d/%d", cfg.stam and "drain "..cfg.gasto.."%" or "normal", cfg.sinCaidas and " no falls" or "", n, #mem.tablas)
 	end
-	arr.repasar()
 end
 function arr.seguir()
 	arr.hilo = arr.hilo + 1
@@ -1230,9 +1202,9 @@ _G.F13_ESP = {
 		for _, c in ipairs(listaCajones) do if c.item then conItem = conItem + 1 end end
 		for _ in pairs(piezas) do arreglos = arreglos + 1 end
 		local s = string.format(
-			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d marks=%d/%d no minigame=%s restarts=%d | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
+			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
 			#listaGente, tostring(cfg.nativo and cfg.players), renombradas, #listaItems, agarrados, sinTexto, #listaCajones, conItem, #listaObj, enPantalla,
-			arreglos, arr.bien, #mem.marcas, arr.sinMarcas and "yes" or "no", arr.relanzos,
+			arreglos, arr.relanzos,
 			mem.estado, cuenta.v, menuListo and "opened" or "not opened",
 			fN / max(clock() - fT0, 0.001), dSum / max(fN, 1), dMax, fondoMax * 1000,
 			jason and jason.name or "no", tostring(yo.jason == true), tostring(lastErr))
@@ -1249,7 +1221,6 @@ _G.F13_ESP = {
 		pcall(writefile, "F13_ESP_auto.txt", "0")
 		if MENU then pcall(MENU.RemoveTab, PESTANA) end
 		pcall(ponerStamina, false)
-		pcall(ponerMarcas, false)
 		devolverCabezas()
 		for _, t in ipairs(todos) do pcall(function() t.d:Remove() end) end
 		for _, b in ipairs(panel) do pcall(function() b.bg:Remove(); b.tx:Remove() end) end
@@ -1294,4 +1265,4 @@ if _G.F13_COLA ~= "v6" then
 end
 pedir("recarga", writefile, "F13_ESP_auto.txt", "1")
 
-print("[F13 ESP v6] running. Settings: Matcha menu (Insert), F13 tab. Keys: RShift/RCtrl/K/O/T/J/I/U/G")
+print("[F13 ESP v6] running. Settings: Matcha menu (Insert), F13 tab. Keys: RShift/RCtrl/K/O/T/J/U/G")
