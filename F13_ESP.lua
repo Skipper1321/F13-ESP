@@ -161,6 +161,7 @@ local function nuevoRitmo()
 			r.t = clock()
 		end
 	end
+	function r.sigue() return running end
 	return r
 end
 
@@ -332,7 +333,7 @@ local function mirarAlguien(r)
 	for i = 1, #MIRADAS do
 		pedir("jugadores", MIRADAS[i], g, cual)
 		r.cortar()
-		if not running then return end
+		if not r.sigue() then return end
 	end
 end
 
@@ -343,7 +344,7 @@ local function actualizarGente(r)
 	for i = 1, #ps do
 		pedir("jugadores", leerJugador, ps[i], vistos)
 		r.cortar()
-		if not running then return end
+		if not r.sigue() then return end
 	end
 	local lista, j = {}, nil
 	for uid, g in pairs(gente) do
@@ -369,6 +370,30 @@ local function aplicarNativo()
 	for _, g in ipairs(listaGente) do pedir("nativo", vestir, g) end
 end
 
+local FORMAS = {
+	{"Teeth_","BearTrap_C"}, {"throwing_Dart","ThrowingKnifePickup_C"}, {"machete","CounselorMachete_C"}, {"2h_Axe","CounselorTwoHandedAxe_C"},
+	{"BaseballBat","BaseballBat_C"}, {"Weapon_Wrench","Wrench_C"}, {"Weapon_Pipe","Pipe_C"}, {"FirePoker","Poker_C"}, {"Weapon_Pan","FryingPan_C"},
+	{"Weapon_Pot","CookingPot_C"}, {"Shotgun","Shotgun_C"}, {"Weapon_Branch","Branch_C"}, {"Weapon_2x4","2x4_C"}, {"Vehicle_battery","BP_CarBattery_C"},
+	{"GasCan","CarGasCan_C"}, {"Vehicle_Keys",LLAVES}, {"Boat_Propeller","BoatPropeller_C"}, {"MedSpray","BP_FirstAid_C"},
+	{"PocketKnife","BP_PocketKnife_C"}, {"FlareGun","FlareGun_C"}, {"Fireworks","BP_Firecracker_C"}, {"Pickup_Map","Map_C"}, {"WalkieTalkie","WalkieTalkie_C"},
+}
+local function claseDe(o)
+	local ic = o:GetAttribute("ItemClass")
+	if ic ~= nil then return ic end
+	local partes = {}
+	for _, h in ipairs(o:GetDescendants()) do if ES_PARTE[h.ClassName] then partes[#partes+1] = h end end
+	for _, h in ipairs(partes) do
+		local nm = h.Name
+		for i = 1, #FORMAS do if nm:find(FORMAS[i][1], 1, true) then return FORMAS[i][2] end end
+	end
+	for _, h in ipairs(partes) do
+		local sc, me = h:GetAttribute("SpawnClass"), h:GetAttribute("Mesh")
+		if type(sc) == "string" and sc ~= "" then return sc end
+		if type(me) == "string" and me:find("Pamela_Sweater", 1, true) then return "PamelasSweater_C" end
+	end
+	return nil
+end
+
 local items, listaItems, iRev = {}, {}, 0
 
 function arr.mirarMano(it)
@@ -391,7 +416,7 @@ local function leerItem(o, vistos)
 	vistos[id] = true
 	local it = items[id]
 	if not it then
-		local ic   = o:GetAttribute("ItemClass")
+		local ic   = claseDe(o)
 		local part = ic and partePrincipal(o) or nil
 		local p    = part and part.Position or nil
 		if not p then return end
@@ -418,7 +443,7 @@ local function actualizarItems(r)
 	for i = 1, #kids do
 		pedir("items", leerItem, kids[i], vistos)
 		r.cortar()
-		if not running then return end
+		if not r.sigue() then return end
 	end
 	local borrados = false
 	for id, it in pairs(items) do
@@ -457,8 +482,8 @@ local function leerObjetivo(o, vistos)
 	if not id then return end
 	vistos[id] = true
 	if objs[id] ~= nil then return end
-	local rc = o:GetAttribute("RepairActorClass")
-	if rc == nil then return end
+	local rc = o:GetAttribute("RepairActorClass") or o.Name
+	if rc == nil or rc == "" then return end
 	local def = OBJECTIVES[rc]
 	if not def then objs[id] = false; return end
 	local part = parteReparacion(o)
@@ -475,7 +500,7 @@ local function actualizarObjetivos(r)
 	for i = 1, #kids do
 		pedir("objetivos", leerObjetivo, kids[i], vistos)
 		r.cortar()
-		if not running then return end
+		if not r.sigue() then return end
 	end
 	local l = {}
 	for id, ob in pairs(objs) do
@@ -490,7 +515,7 @@ local function actualizarObjetivos(r)
 end
 
 arr = {
-	mirarMano = arr.mirarMano,
+	mirarMano = arr.mirarMano, relanzos=0,
 }
 local cajones, listaCajones = {}, {}
 local piezas = {}
@@ -544,7 +569,7 @@ local function recorrerMapa(r)
 			local sigue = pedir("mapa", mirarNodo, kids[i], vistos)
 			if sigue == nil then fallo = true elseif sigue then cola[#cola+1] = kids[i] end
 			r.cortar()
-			if not running then return true end
+			if not r.sigue() then return true end
 		end
 	end
 	if not fallo then
@@ -572,7 +597,7 @@ local function leerCajon(c)
 	if id == c.item then return end
 	soltarTexto(c.txt)
 	c.txt, c.item = nil, nil
-	local ic = id and it:GetAttribute("ItemClass") or nil
+	local ic = id and claseDe(it) or nil
 	if not ic then return end
 	local def = defDe(ic)
 	c.item, c.kind = id, def[3]
@@ -585,7 +610,7 @@ local function actualizarCajones(r)
 		if c.ci and not c.fuera then
 			pedir("cajones", leerCajon, c)
 			r.cortar()
-			if not running then return end
+			if not r.sigue() then return end
 		end
 	end
 end
@@ -812,10 +837,32 @@ local function mirarPartida()
 end
 pedir("pantalla", leerPantalla)
 
-task.spawn(function()
-	local r = nuevoRitmo()
+arr.loops = {}
+function arr.lanzar(nombre, f)
+	local g = arr.loops[nombre] or { n=0 }
+	arr.loops[nombre] = g
+	g.n, g.f, g.quieto = g.n + 1, f, 0
+	local mio, r = g.n, nuevoRitmo()
+	function r.sigue()
+		if not running or g.n ~= mio then return false end
+		g.quieto = 0
+		return true
+	end
+	task.spawn(function() f(r) end)
+end
+function arr.vigilar(dt)
+	for nombre, g in pairs(arr.loops) do
+		g.quieto = g.quieto + min(dt, 0.1)
+		if g.quieto > 6 then
+			arr.relanzos = arr.relanzos + 1
+			arr.lanzar(nombre, g.f)
+		end
+	end
+end
+
+arr.lanzar("seguido", function(r)
 	local pPant, pGente, pItems, pObj, pGuardar = 0, 0, 0, 0, 0
-	while running do
+	while r.sigue() do
 		r.arrancar()
 		local t = clock()
 		if pedido.tam then pedido.tam = false; pedir("ajustes", aplicarTam) end
@@ -827,25 +874,24 @@ task.spawn(function()
 		end
 		if t >= pPant then pPant = t + 1; pedir("pantalla", leerPantalla); pedir("partida", mirarPartida) end
 		if t >= pGente then pGente = t + PLAYERS_DT; actualizarGente(r) end
-		if running and t >= pItems then
+		if r.sigue() and t >= pItems then
 			pItems = t + ITEMS_DT
 			actualizarItems(r)
-			if running then actualizarCajones(r) end
+			if r.sigue() then actualizarCajones(r) end
 		end
-		if running and t >= pObj then pObj = t + OBJ_DT; actualizarObjetivos(r) end
-		if running then pedir("items", revisarUno) end
+		if r.sigue() and t >= pObj then pObj = t + OBJ_DT; actualizarObjetivos(r) end
+		if r.sigue() then pedir("items", revisarUno) end
 		task.wait(REVISAR_DT)
 	end
 end)
 
-task.spawn(function()
-	local r = nuevoRitmo()
-	while running do
+arr.lanzar("mapa", function(r)
+	while r.sigue() do
 		pedido.mapa = false
 		r.arrancar()
 		local hayMapa = recorrerMapa(r)
 		local hasta = clock() + (hayMapa and MAPA_DT or 3)
-		while running and not pedido.mapa and clock() < hasta do task.wait(0.25) end
+		while r.sigue() and not pedido.mapa and clock() < hasta do task.wait(0.25) end
 	end
 end)
 
@@ -1008,10 +1054,12 @@ function arr.jugar()
 end
 arr.jugar()
 
-local pTeclas = 0
+local pTeclas, tAntes = 0, clock()
 local conn = RunService.RenderStepped:Connect(function()
 	if not running then return end
 	local t = clock()
+	pedir("loops", arr.vigilar, t - tAntes)
+	tAntes = t
 	if t >= pTeclas then pTeclas = t + TECLAS_DT; pedir("teclas", leerTeclas) end
 	pedir("zafar", arr.pasoZafar, t)
 	pedir("minijuego", arr.pasoMini, t)
@@ -1032,9 +1080,9 @@ _G.F13_ESP = {
 		for _, c in ipairs(listaCajones) do if c.item then conItem = conItem + 1 end end
 		for _ in pairs(piezas) do arreglos = arreglos + 1 end
 		local s = string.format(
-			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d minigame=%s | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
+			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d minigame=%s | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
 			#listaGente, tostring(cfg.nativo and cfg.players), renombradas, #listaItems, agarrados, sinTexto, #listaCajones, conItem, #listaObj, enPantalla,
-			arreglos, arr.mini,
+			arreglos, arr.relanzos, arr.mini,
 			menuListo and "opened" or "not opened",
 			fN / max(clock() - fT0, 0.001), dSum / max(fN, 1), dMax, fondoMax * 1000,
 			jason and jason.name or "no", tostring(yo.jason == true), tostring(lastErr))
