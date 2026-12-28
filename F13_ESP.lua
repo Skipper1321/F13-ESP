@@ -1267,34 +1267,32 @@ function arr.zafarse()
 		return g ~= nil and g:FindFirstChild("WiggleMinigame") ~= nil
 	end
 	local function atributo(k) return yo.inst ~= nil and yo.inst:GetAttribute(k) == true end
-	local function tocar(f)
-		if not f.conto and f.toques % 3 == 2 then f.conto = pedir("zafar", atributo, "Struggling") == true end
-		if not f.conto and f.toques >= 16 then f.clic = true end
-		if f.clic then
-			mouse1press(); task.wait(0.025); mouse1release()
-		else
-			keypress(E); task.wait(0.025); keyrelease(E)
-		end
-		task.wait(0.025)
-		f.toques = f.toques + 1
+	local f, abajo, prox = nil, nil, 0
+	function arr.soltar()
+		local que = abajo
+		abajo = nil
+		if que == 2 then mouse1release() elseif que then keyrelease(E) end
 	end
-	task.spawn(function()
-		local f = nil
-		while running do
-			local hay = pedir("zafar", hayBarra) == true
-			if hay and not f then f = { t=clock(), toques=0, deJason=yo.jason == true }
-			elseif f and not hay then
-				f = nil
-			end
-			local quiero = cfg.zafar
-			if yo.jason then quiero = cfg.stunJason end
-			if hay and quiero and isrbxactive() then
-				if not pcall(tocar, f) then task.wait(0.05) end
-			else
-				task.wait(0.05)
-			end
+	local function apretar()
+		if not f.conto and f.toques % 3 == 2 then f.conto = atributo("Struggling") end
+		if not f.conto and f.toques >= 16 then f.clic = true end
+		f.toques = f.toques + 1
+		abajo = f.clic and 2 or 1
+		if f.clic then mouse1press() else keypress(E) end
+	end
+	function arr.pasoZafar(t)
+		if t < prox then return end
+		prox = t + 0.025
+		if abajo then arr.soltar(); return end
+		local hay = hayBarra()
+		if hay and not f then f = { t=t, toques=0, deJason=yo.jason == true }
+		elseif f and not hay then
+			f = nil
 		end
-	end)
+		local quiero = cfg.zafar
+		if yo.jason then quiero = cfg.stunJason end
+		if hay and quiero and isrbxactive() then apretar() elseif not hay then prox = t + 0.05 end
+	end
 end
 arr.zafarse()
 
@@ -1303,6 +1301,7 @@ local conn = RunService.RenderStepped:Connect(function()
 	if not running then return end
 	local t = clock()
 	if t >= pTeclas then pTeclas = t + TECLAS_DT; pedir("teclas", leerTeclas) end
+	pedir("zafar", arr.pasoZafar, t)
 	if pedir("camara", leerCamara) then pedir("dibujo", dibujar) else ocultarTodo() end
 	local d = (clock() - t) * 1000
 	fN = fN + 1; dSum = dSum + d
@@ -1336,6 +1335,7 @@ _G.F13_ESP = {
 	stop = function()
 		running = false
 		conn:Disconnect()
+		if arr.soltar then pcall(arr.soltar) end
 		pcall(writefile, "F13_ESP_auto.txt", "0")
 		if MENU then pcall(MENU.RemoveTab, PESTANA) end
 		pcall(ponerStamina, false)
