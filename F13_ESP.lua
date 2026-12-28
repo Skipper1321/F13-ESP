@@ -39,12 +39,12 @@ local ARCH_CFG = "F13_ESP_config.txt"
 local DE_FABRICA = {
 	players=true, nativo=true, radar=true, avisoJason=25,
 	item=true, repuesto=true, arma=true, util=true, otro=true, knife=true, trap=true, obj=true,
-	instant=true, marcas=true, legit=false, holdArreglo=0.5, holdCajon=0.1,
+	instant=true,
 	zafar=true, stunJason=true, sinCaidas=true, stam=false, gasto=0,
 	panel=true, teclas=true, tamItem=10, tamGrande=13,
 }
 local LIMITES = {
-	avisoJason={10,100}, holdArreglo={0.1,15}, holdCajon={0.1,1}, gasto={0,100}, tamItem={8,20}, tamGrande={8,24},
+	avisoJason={10,100}, gasto={0,100}, tamItem={8,20}, tamGrande={8,24},
 }
 
 local C = {
@@ -123,7 +123,7 @@ pedir("ajustes", cargarCfg)
 recalcular()
 
 local PIDE = {
-	tamItem="tam", tamGrande="tam", instant="mapa", holdArreglo="mapa", holdCajon="mapa", marcas="mapa", legit="mapa", players="nativo", nativo="nativo",
+	tamItem="tam", tamGrande="tam", players="nativo", nativo="nativo",
 }
 local MENU = type(UI) == "table" and UI or nil
 local function cambiar(k, v, desdeMenu)
@@ -490,57 +490,12 @@ local function actualizarObjetivos(r)
 	listaObj = l
 end
 
-local holds = {}
-
-local function casi(a, b) return abs(a - b) < 1e-4 end
-local function tocarHold(o, cuanto, parte)
-	if not enPartida then return end
-	local h = o:GetAttribute("HoldTimeLimit")
-	if type(h) ~= "number" then return end
-	local id = o.Address
-	local x  = holds[id]
-	local orig   = x and casi(h, x.puesto) and x.orig or h
-	local quiero = min(orig, parte and orig * parte or cuanto)
-	if casi(h, quiero) or not sePuede(o) then return end
-	holds[id] = { inst=o, orig=orig, puesto=quiero }
-	o:SetAttribute("HoldTimeLimit", quiero)
-end
-local function devolverUno(x)
-	if x.inst.Parent == nil then return end
-	local h = x.inst:GetAttribute("HoldTimeLimit")
-	if type(h) == "number" and casi(h, x.puesto) and sePuede(x.inst) then x.inst:SetAttribute("HoldTimeLimit", x.orig) end
-end
-local function devolverHolds()
-	for _, x in pairs(holds) do pcall(devolverUno, x) end
-	holds = {}
-end
 arr = {
 	mirarMano = arr.mirarMano,
 	sinMarcas=false,
-	minijuego=false,
-	bien=0, raras=false,
+	bien=0,
 	hilo=0, latido=clock(), relanzos=0,
-	partes={},
 }
-function arr.apurable(o) return arr.sinMarcas or o.Name == "Repair_StartVehicleComponent" end
-function arr.parte(o)
-	if not cfg.legit then return nil end
-	if o:GetAttribute("RepairKind") ~= "repair" then return 1 end
-	local id = o.Address
-	arr.partes[id] = arr.partes[id] or 0.35 + math.random() * 0.07
-	return arr.partes[id]
-end
-function arr.apurar(o) tocarHold(o, cfg.holdArreglo, arr.parte(o)) end
-function arr.devolver()
-	for id, x in pairs(holds) do
-		local ok, nm = pcall(function() return x.inst.Name end)
-		if ok and nm:find("^Repair_") and nm ~= "Repair_StartVehicleComponent" then
-			pcall(devolverUno, x)
-			holds[id] = nil
-		end
-	end
-end
-
 local cajones, listaCajones = {}, {}
 local piezas = {}
 
@@ -626,7 +581,6 @@ local function leerCajon(c)
 	local def = defDe(ic)
 	c.item, c.kind = id, def[3]
 	c.txt = tomarTexto(def[4], def[1].." (drawer)", def[2])
-	if cfg.instant then tocarHold(c.inst, cfg.holdCajon) end
 end
 local function actualizarCajones(r)
 	local lista = listaCajones
@@ -636,21 +590,6 @@ local function actualizarCajones(r)
 			pedir("cajones", leerCajon, c)
 			r.cortar()
 			if not running then return end
-		end
-	end
-end
-
-local function ponerHolds(r)
-	for _, o in pairs(piezas) do
-		if not arr.minijuego and pedir("instant", arr.apurable, o) then pedir("instant", arr.apurar, o) end
-		r.cortar()
-		if not running or not cfg.instant then return end
-	end
-	for _, c in ipairs(listaCajones) do
-		if c.item then
-			pedir("instant", tocarHold, c.inst, cfg.holdCajon)
-			r.cortar()
-			if not running or not cfg.instant then return end
 		end
 	end
 end
@@ -773,28 +712,10 @@ local function ponerMarcas(sacadas)
 end
 
 function arr.repasar()
-	local quiero = cfg.instant and cfg.marcas and not arr.raras
-	if not quiero and arr.sinMarcas then arr.sinMarcas = false; arr.devolver() end
-	arr.bien = pedir("marcas", ponerMarcas, quiero) or 0
+	arr.bien = pedir("marcas", ponerMarcas, cfg.instant) or 0
 	local tipos = {}
 	for _, m in ipairs(mem.marcas) do tipos[m.clave] = true end
-	local listo = quiero and arr.bien == #mem.marcas and tipos.minPipCount and tipos.maxPipCount and tipos.randomizePips or false
-	if listo == arr.sinMarcas then return end
-	arr.sinMarcas = listo
-	if listo then pedido.mapa = true else arr.devolver() end
-end
-function arr.mirar()
-	local pg = lp:FindFirstChild("PlayerGui")
-	return pg ~= nil and pg:FindFirstChild("InteractMinigame") ~= nil
-end
-function arr.vigilar()
-	local hay = pedir("marcas", arr.mirar) == true
-	if hay == arr.minijuego then return end
-	arr.minijuego = hay
-	if hay and arr.sinMarcas then
-		arr.raras = true
-		arr.repasar()
-	elseif not hay then pedido.mapa = true end
+	arr.sinMarcas = cfg.instant and arr.bien == #mem.marcas and tipos.minPipCount and tipos.maxPipCount and tipos.randomizePips or false
 end
 
 local function miPersonaje()
@@ -1064,7 +985,7 @@ end
 local FILAS = {
 	{ "Players [RShift]", "players", 161 }, { "Items [RCtrl]", "item", 163 }, { "Knives [K]", "knife", 75 },
 	{ "Objectives [O]", "obj", 79 }, { "Traps [T]", "trap", 84 }, { "Jason radar [J]", "radar", 74 },
-	{ "Quick [I]", "instant", 73 }, { "Stamina [G]", "stam", 71 },
+	{ "No minigame [I]", "instant", 73 }, { "Stamina [G]", "stam", 71 },
 	{ "Break free [U]", "zafar", 85 },
 }
 local panel = {}
@@ -1108,10 +1029,6 @@ local function barra(sec, k, texto)
 	local l = LIMITES[k]
 	sec:SliderInt("f13_"..k, texto, l[1], l[2], cfg[k], function(v) cambiar(k, floor(v + 0.5), true) end)
 end
-local function barraFina(sec, k, texto)
-	local l = LIMITES[k]
-	sec:SliderFloat("f13_"..k, texto, l[1], l[2], cfg[k], "%.1f", function(v) cambiar(k, floor(v*10 + 0.5) / 10, true) end)
-end
 local function deFabrica()
 	for k, v in pairs(DE_FABRICA) do cambiar(k, v) end
 end
@@ -1132,12 +1049,9 @@ local function menu(tab)
 	tilde(s, "trap", "Traps [T]")
 	tilde(s, "obj", "Objectives [O]")
 
-	s = tab:Section("Quick actions", "Right")
-	tilde(s, "instant", "Quick actions [I]")
-	tilde(s, "legit", "Legit timing (like a perfect player)")
-	barraFina(s, "holdArreglo", "Without legit: repair and start (seconds)")
-	barraFina(s, "holdCajon", "Take from a drawer (seconds)")
-	tilde(s, "marcas", "No repair minigame")
+	s = tab:Section("Repairs and escape", "Right")
+	tilde(s, "instant", "No repair minigame [I]")
+	s:Text("Takes the normal time, but you cannot miss")
 	tilde(s, "zafar", "Auto break free when grabbed [U]")
 	tilde(s, "stunJason", "As Jason: auto recover when stunned")
 
@@ -1210,8 +1124,6 @@ task.spawn(function()
 		pedido.mapa = false
 		r.arrancar()
 		local hayMapa = recorrerMapa(r)
-		if running and cfg.instant then ponerHolds(r) end
-		if not cfg.instant then devolverHolds() end
 		local hasta = clock() + (hayMapa and MAPA_DT or 3)
 		while running and not pedido.mapa and clock() < hasta do task.wait(0.25) end
 	end
@@ -1237,7 +1149,6 @@ function arr.seguir()
 	local mio, pRepaso = arr.hilo, 0
 	while running and mio == arr.hilo do
 		arr.latido = clock()
-		arr.vigilar()
 		if clock() >= pRepaso then
 			local ok, e = pcall(repasarMemoria, mio)
 			if not ok then lastErr = "memory: "..tostring(e) end
@@ -1310,19 +1221,18 @@ end)
 
 _G.F13_ESP = {
 	info = function()
-		local enPantalla, agarrados, sinTexto, conItem, conHold, arreglos = 0, 0, 0, 0, 0, 0
+		local enPantalla, agarrados, sinTexto, conItem, arreglos = 0, 0, 0, 0, 0
 		for _, t in ipairs(todos) do if t.vis then enPantalla = enPantalla + 1 end end
 		for _, it in ipairs(listaItems) do
 			if it.held then agarrados = agarrados + 1 end
 			if not it.txt then sinTexto = sinTexto + 1 end
 		end
 		for _, c in ipairs(listaCajones) do if c.item then conItem = conItem + 1 end end
-		for _ in pairs(holds) do conHold = conHold + 1 end
 		for _ in pairs(piezas) do arreglos = arreglos + 1 end
 		local s = string.format(
-			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d shortened=%d marks=%d/%d fast repair=%s%s restarts=%d | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
+			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d marks=%d/%d no minigame=%s restarts=%d | stamina=%s count=%.0f | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
 			#listaGente, tostring(cfg.nativo and cfg.players), renombradas, #listaItems, agarrados, sinTexto, #listaCajones, conItem, #listaObj, enPantalla,
-			arreglos, conHold, arr.bien, #mem.marcas, arr.raras and "no (odd marks)" or arr.sinMarcas and "yes" or "no", cfg.legit and " (legit)" or "", arr.relanzos,
+			arreglos, arr.bien, #mem.marcas, arr.sinMarcas and "yes" or "no", arr.relanzos,
 			mem.estado, cuenta.v, menuListo and "opened" or "not opened",
 			fN / max(clock() - fT0, 0.001), dSum / max(fN, 1), dMax, fondoMax * 1000,
 			jason and jason.name or "no", tostring(yo.jason == true), tostring(lastErr))
@@ -1339,7 +1249,6 @@ _G.F13_ESP = {
 		pcall(writefile, "F13_ESP_auto.txt", "0")
 		if MENU then pcall(MENU.RemoveTab, PESTANA) end
 		pcall(ponerStamina, false)
-		devolverHolds()
 		pcall(ponerMarcas, false)
 		devolverCabezas()
 		for _, t in ipairs(todos) do pcall(function() t.d:Remove() end) end
