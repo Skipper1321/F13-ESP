@@ -39,7 +39,7 @@ local ARCH_CFG = "F13_ESP_config.txt"
 local DE_FABRICA = {
 	players=true, nativo=true, radar=true, avisoJason=25,
 	item=true, repuesto=true, arma=true, util=true, otro=true, knife=true, trap=true, obj=true,
-	mini=true, zafar=true, stunJason=true, sinCaidas=true,
+	mini=true, zafar=true, stunJason=true,
 	panel=true, teclas=true, tamItem=10, tamGrande=13,
 }
 local LIMITES = {
@@ -491,7 +491,6 @@ end
 
 arr = {
 	mirarMano = arr.mirarMano,
-	hilo=0, latido=clock(), relanzos=0,
 }
 local cajones, listaCajones = {}, {}
 local piezas = {}
@@ -589,119 +588,6 @@ local function actualizarCajones(r)
 			if not running then return end
 		end
 	end
-end
-
-local NUM, BOOL   = 3, 1
-local LECTURA     = { [NUM]="double", [BOOL]="int" }
-local GASTO       = 3.5
-local MARGEN      = 1.06
-local ESCANEO_MIN = 30
-local CLAVES      = { depleteRate=true, forceStumble=true }
-local mem = { v=11, tablas={}, listos={}, intentos=0, ultimo=-math.huge, estado="waiting for character" }
-do
-	local m = _G.F13_MEM
-	if m and m.job == game.JobId and m.mem.v == mem.v then mem = m.mem end
-end
-
-local function leerNum(tipo, dir)
-	local v = memory_read(tipo, dir)
-	return type(v) == "number" and v or nil
-end
-local function mismaCasilla(s)
-	return leerNum("int", s.addr + 12) == s.tt and leerNum("uintptr_t", s.addr + 16) == s.key
-end
-local function casilla(addr, tt)
-	local s = { addr=addr, tt=tt, key=leerNum("uintptr_t", addr + 16), orig=leerNum(LECTURA[tt], addr) }
-	if s.key and s.key ~= 0 and s.orig and mismaCasilla(s) then return s end
-	return nil
-end
-local function leerCasilla(s)
-	return mismaCasilla(s) and leerNum(LECTURA[s.tt], s.addr) or nil
-end
-local function ponerValor(s, quiero)
-	local ok, v = pcall(leerCasilla, s)
-	if not ok or not v then return false end
-	if v ~= quiero and (v == s.orig or v == s.puesto) and sePuede() then
-		memory_write(LECTURA[s.tt], s.addr, quiero)
-		s.puesto = quiero
-		v = leerCasilla(s)
-	end
-	return v == quiero
-end
-local function esDeFabrica(s, normal, igual)
-	if s and not igual then s.puesto, s.orig = s.orig, normal end
-end
-
-local function nombreClave(addr)
-	local p = leerNum("uintptr_t", addr + 16)
-	if not p or p < 65536 or p > 2^47 then return nil end
-	local s = {}
-	for i = 0, 4 do
-		local v = leerNum("int", p + 24 + i*4)
-		if not v then return nil end
-		v = v % 4294967296
-		for _ = 1, 4 do
-			local b = v % 256
-			if b < 32 or b > 126 then return table.concat(s) end
-			s[#s+1] = string.char(b)
-			v = floor(v / 256)
-		end
-	end
-	return table.concat(s)
-end
-local function tablaDe(addr)
-	local t = {}
-	for d = 0, 15 do
-		for lado = 1, d == 0 and 1 or 2 do
-			local a = addr + (lado == 1 and d or -d) * 32
-			local ok, tt = pcall(leerNum, "int", a + 12)
-			if ok and tt and LECTURA[tt] then
-				local ok2, n = pcall(nombreClave, a)
-				if ok2 and n and CLAVES[n] and not t[n] then t[n] = casilla(a, tt) end
-			end
-		end
-	end
-	return t
-end
-
-local function ponerStamina(prendida)
-	local sin = prendida and cfg.sinCaidas
-	local f   = sin and MARGEN or 1
-	local bien = 0
-	for _, t in ipairs(mem.tablas) do
-		local a = ponerValor(t.depleteRate, t.depleteRate.orig * f)
-		local b = not t.forceStumble or ponerValor(t.forceStumble, sin and 0 or t.forceStumble.orig)
-		if a and b then bien = bien + 1 end
-	end
-	return bien
-end
-
-local function miPersonaje()
-	return yo.inst:GetAttribute("CharacterId")
-end
-local function anotarValor(m, tablas)
-	if m.key ~= "depleteRate" or m.type ~= "number" then return end
-	local t = tablaDe(m.addr)
-	local d = t.depleteRate
-	if not d then return end
-	esDeFabrica(d, GASTO, abs(d.orig - GASTO) < 0.5 and d.orig ~= GASTO * MARGEN)
-	esDeFabrica(t.forceStumble, 1, t.forceStumble and t.forceStumble.orig == 1)
-	tablas[#tablas+1] = t
-end
-local function buscarValores(id)
-	mem.ultimo   = clock()
-	mem.intentos = mem.intentos + 1
-	mem.estado   = "searching"
-	pcall(notify, "Loading stamina: freezes for about 8 seconds", "F13", 4)
-	task.wait(0.3)
-	local res = pedir("memoria", getgc, { "depleteRate" })
-	if not running then return end
-	local tablas = {}
-	for _, m in ipairs(res or {}) do pedir("memoria", anotarValor, m, tablas) end
-	mem.tablas = tablas
-	if #tablas > 0 or mem.intentos >= 2 then mem.listos[id] = true end
-	mem.estado = #tablas > 0 and "found" or "values not detected"
-	_G.F13_MEM = { job=game.JobId, mem=mem }
 end
 
 local cam = workspace.CurrentCamera
@@ -899,9 +785,6 @@ local function menu(tab)
 	tilde(s, "zafar", "Auto break free when grabbed [U]")
 	tilde(s, "stunJason", "As Jason: auto recover when stunned")
 
-	s = tab:Section("Stamina", "Right")
-	tilde(s, "sinCaidas", "Don't fall when out of stamina")
-
 	s = tab:Section("Display", "Right")
 	tilde(s, "panel", "Panel on the left")
 	tilde(s, "teclas", "Use hotkeys")
@@ -963,45 +846,6 @@ task.spawn(function()
 		local hayMapa = recorrerMapa(r)
 		local hasta = clock() + (hayMapa and MAPA_DT or 3)
 		while running and not pedido.mapa and clock() < hasta do task.wait(0.25) end
-	end
-end)
-
-local function repasarMemoria(mio)
-	if cfg.sinCaidas and yo.inst and not yo.jason then
-		local id = pedir("stamina", miPersonaje)
-		if id and not mem.listos[id] and clock() - mem.ultimo >= ESCANEO_MIN then
-			task.wait(2)
-			if running and mio == arr.hilo and yo.inst then buscarValores(id) end
-		end
-	end
-	if not running or mio ~= arr.hilo then return end
-	if #mem.tablas > 0 then
-		local n = pedir("stamina", ponerStamina, true) or 0
-		mem.estado = string.format("%s %d/%d", cfg.sinCaidas and "no falls" or "normal", n, #mem.tablas)
-	end
-end
-function arr.seguir()
-	arr.hilo = arr.hilo + 1
-	local mio, pRepaso = arr.hilo, 0
-	while running and mio == arr.hilo do
-		arr.latido = clock()
-		if clock() >= pRepaso then
-			local ok, e = pcall(repasarMemoria, mio)
-			if not ok then lastErr = "memory: "..tostring(e) end
-			pRepaso = clock() + 1
-		end
-		if mio ~= arr.hilo then return end
-		task.wait(0.1)
-	end
-end
-task.spawn(arr.seguir)
-task.spawn(function()
-	while running do
-		task.wait(5)
-		if running and clock() - arr.latido > 25 then
-			arr.relanzos, arr.latido = arr.relanzos + 1, clock()
-			task.spawn(arr.seguir)
-		end
 	end
 end)
 
@@ -1188,10 +1032,10 @@ _G.F13_ESP = {
 		for _, c in ipairs(listaCajones) do if c.item then conItem = conItem + 1 end end
 		for _ in pairs(piezas) do arreglos = arreglos + 1 end
 		local s = string.format(
-			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d restarts=%d minigame=%s | stamina=%s | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
+			"v6 players=%d native=%s(%d) items=%d (held=%d no text=%d) drawers=%d (with item=%d) objectives=%d on screen=%d | repairs=%d minigame=%s | menu=%s | fps=%.0f draw avg=%.3fms max=%.2fms background max=%.2fms | jason=%s me jason=%s | error=%s",
 			#listaGente, tostring(cfg.nativo and cfg.players), renombradas, #listaItems, agarrados, sinTexto, #listaCajones, conItem, #listaObj, enPantalla,
-			arreglos, arr.relanzos, arr.mini,
-			mem.estado, menuListo and "opened" or "not opened",
+			arreglos, arr.mini,
+			menuListo and "opened" or "not opened",
 			fN / max(clock() - fT0, 0.001), dSum / max(fN, 1), dMax, fondoMax * 1000,
 			jason and jason.name or "no", tostring(yo.jason == true), tostring(lastErr))
 		fN, fT0, dSum, dMax, fondoMax = 0, clock(), 0, 0, 0
@@ -1207,7 +1051,6 @@ _G.F13_ESP = {
 		if arr.soltarClic then pcall(arr.soltarClic) end
 		pcall(writefile, "F13_ESP_auto.txt", "0")
 		if MENU then pcall(MENU.RemoveTab, PESTANA) end
-		pcall(ponerStamina, false)
 		devolverCabezas()
 		for _, t in ipairs(todos) do pcall(function() t.d:Remove() end) end
 		for _, b in ipairs(panel) do pcall(function() b.bg:Remove(); b.tx:Remove() end) end
@@ -1252,4 +1095,4 @@ if _G.F13_COLA ~= "v6" then
 end
 pedir("recarga", writefile, "F13_ESP_auto.txt", "1")
 
-print("[F13 ESP v6] running. Settings: Matcha menu (Insert), F13 tab. Keys: RShift/RCtrl/K/O/T/J/I/U/G")
+print("[F13 ESP v6] running. Settings: Matcha menu (Insert), F13 tab. Keys: RShift/RCtrl/K/O/T/J/I/U")
